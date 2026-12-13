@@ -106,7 +106,7 @@ function isRestrictedUrl(url = "") {
     return /^(chrome|chrome-extension|edge|about|devtools):/i.test(url);
 }
 
-async function toggleTabPiP(tab) {
+async function toggleTabPiP(tab, clickedFrameId = null) {
     if (!tab?.id || isRestrictedUrl(tab.url)) {
         await chrome.action.setBadgeText({ text: "—" });
         await chrome.action.setBadgeBackgroundColor({ color: "#64748b" });
@@ -115,8 +115,15 @@ async function toggleTabPiP(tab) {
 
     try {
         // Call executeScript before any await to preserve the transient user activation.
+        // When the user right-clicks a video inside an iframe, run in that exact
+        // frame. This avoids asking unrelated frames to open PiP and ensures the
+        // frame containing the clicked player receives the request.
+        const target = Number.isInteger(clickedFrameId)
+            ? { tabId: tab.id, frameIds: [clickedFrameId] }
+            : { tabId: tab.id, allFrames: true };
+
         const results = await chrome.scripting.executeScript({
-            target: { tabId: tab.id, allFrames: true },
+            target,
             func: toggleFramePiP
         });
 
@@ -186,7 +193,12 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     if (info.menuItemId === MENU_TOGGLE_ACTIVE) {
-        const result = await toggleTabPiP(tab);
+        // Chrome supplies frameId for the frame where the context menu was opened.
+        // For a video context this is the frame that owns the actual video element.
+        const clickedFrameId = info.mediaType === "video" && Number.isInteger(info.frameId)
+            ? info.frameId
+            : null;
+        const result = await toggleTabPiP(tab, clickedFrameId);
         reportResult(result);
     }
 });
